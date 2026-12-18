@@ -1,0 +1,67 @@
+name: Deploy to Cloudflare Pages
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    name: Deploy BIKE STORE OS to Cloudflare Pages + D1
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify Cloudflare secrets
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID in GitHub Repository Secrets."
+            exit 1
+          fi
+
+      - name: Ensure D1 database exists and configure wrangler.toml
+        run: |
+          DB_NAME="bike-store-os-db"
+          DB_ID=$(npx --yes wrangler d1 list --json | jq -r --arg name "$DB_NAME" '.[] | select(.name == $name) | .uuid' | head -n 1)
+
+          if [ -z "$DB_ID" ]; then
+            echo "Creating D1 database: $DB_NAME"
+            npx --yes wrangler d1 create "$DB_NAME"
+            DB_ID=$(npx --yes wrangler d1 list --json | jq -r --arg name "$DB_NAME" '.[] | select(.name == $name) | .uuid' | head -n 1)
+          fi
+
+          if [ -z "$DB_ID" ]; then
+            echo "::error::Failed to resolve D1 database ID for $DB_NAME"
+            exit 1
+          fi
+
+          echo "Using D1 database ID: $DB_ID"
+          cat <<EOF > wrangler.toml
+          name = "bike-store-os"
+          compatibility_date = "2026-01-01"
+          pages_build_output_dir = "."
+
+          [[d1_databases]]
+          binding = "DB"
+          database_name = "$DB_NAME"
+          database_id = "$DB_ID"
+          EOF
+
+      - name: Apply D1 schema
+        run: npx --yes wrangler d1 execute bike-store-os-db --remote --yes --file=./schema.sql
+
+      - name: Ensure Cloudflare Pages project exists
+        run: npx --yes wrangler pages project create bike-store-os --production-branch=main || true
+
+      - name: Deploy to Cloudflare Pages
+        run: npx --yes wrangler pages deploy . --project-name=bike-store-os --branch=main
