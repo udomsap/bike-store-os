@@ -2,8 +2,8 @@ name = "bike-store-os"
 compatibility_date = "2026-01-01"
 pages_build_output_dir = "."
 
-# Cloudflare D1 binding (database_id will be filled after `wrangler d1 create bike-store-os-db`)
-# [[d1_databases]]
-# binding = "DB"
-# database_name = "bike-store-os-db"
-# database_id = ""
+# Cloudflare D1 binding
+[[d1_databases]]
+binding = "DB"
+database_name = "bike-store-os-db"
+database_id = "b8838196-698a-4e13-bb09-8be20bc254b0"
