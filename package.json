@@ -1,0 +1,11 @@
+{
+  "name": "bike-store-os",
+  "version": "1.0.0",
+  "description": "BIKE STORE OS — Complete Bicycle Parts E-commerce Storefront + Admin Dashboard (Cloudflare Pages + Workers + D1)",
+  "private": true,
+  "scripts": {
+    "dev": "npx wrangler pages dev .",
+    "deploy": "npx wrangler pages deploy . --project-name=bike-store-os",
+    "db:init": "npx wrangler d1 execute bike-store-os-db --remote --file=./schema.sql"
+  }
+}
