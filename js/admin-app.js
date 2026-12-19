@@ -29,8 +29,44 @@
       validatedRows: [],
       imageMap: {},   // sku -> dataUrl
       report: null
+    },
+    adminAuth: {
+      checked: false,
+      authenticated: true,
+      configured: true,
+      offline: true,
+      showLogin: false,
+      error: ""
     }
   };
+
+  function compressImageToDataUrl(file, maxDim = 640, quality = 0.72) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error("ไม่สามารถอ่านไฟล์รูปภาพได้"));
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onerror = () => resolve(ev.target.result);
+        img.onload = () => {
+          const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+          const w = Math.max(1, Math.round((img.width || 1) * scale));
+          const h = Math.max(1, Math.round((img.height || 1) * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, h);
+          let out = canvas.toDataURL("image/webp", quality);
+          if (!out.startsWith("data:image/webp")) {
+            out = canvas.toDataURL("image/jpeg", quality);
+          }
+          resolve(out);
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
 
   function setTab(tab) {
     ui.tab = tab;
@@ -1157,13 +1193,49 @@
               <h1 style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${titles[ui.tab]}</h1>
             </div>
             <div style="display:flex;align-items:center;gap:10px;">
+              ${!ui.adminAuth.offline && ui.adminAuth.checked ? (
+                !ui.adminAuth.configured
+                  ? `<span class="badge badge-danger">⚠ ยังไม่ตั้ง ADMIN_PIN ใน Cloudflare</span>`
+                  : ui.adminAuth.authenticated
+                    ? `<button class="btn btn-outline btn-sm" data-action="admin-logout">🔓 Admin Signed In</button>`
+                    : `<button class="btn btn-primary btn-sm" data-action="open-admin-login">🔐 เข้าสู่ระบบแอดมิน (ซิงก์ D1)</button>`
+              ) : ""}
               <span class="badge badge-success">● Synced with Storefront</span>
             </div>
           </header>
+          ${!ui.adminAuth.offline && ui.adminAuth.checked && !ui.adminAuth.authenticated ? `
+            <div style="margin:14px 24px 0;padding:12px 16px;border-radius:10px;background:${ui.adminAuth.configured ? "#fff7ed" : "#fef2f2"};border:1px solid ${ui.adminAuth.configured ? "#fdba74" : "#fecaca"};display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;font-size:0.86rem;">
+              <div>
+                ${ui.adminAuth.configured
+                  ? `<strong>โหมดดูอย่างเดียว:</strong> กรุณาเข้าสู่ระบบด้วย <code>ADMIN_PIN</code> เพื่อบันทึกการแก้ไขขึ้น Cloudflare D1 (ป้องกันบอทเขียนทับข้อมูล)`
+                  : `<strong>ยังไม่ได้ตั้งค่า ADMIN_PIN:</strong> กรุณาเพิ่มตัวแปร <code>ADMIN_PIN</code> ใน Cloudflare Pages → Settings → Environment variables ก่อนบันทึกข้อมูลขึ้น D1`}
+              </div>
+              ${ui.adminAuth.configured ? `<button class="btn btn-primary btn-sm" data-action="open-admin-login">กรอก ADMIN_PIN</button>` : ""}
+            </div>
+          ` : ""}
           <main class="adm-content">${view}</main>
         </div>
       </div>
       ${renderModal()}
+      ${ui.adminAuth.showLogin ? `
+        <div class="adm-modal-backdrop" data-action="close-admin-login">
+          <div class="adm-modal" style="max-width:420px;" onclick="event.stopPropagation()">
+            <h2>เข้าสู่ระบบผู้ดูแล (Admin PIN)</h2>
+            <p style="font-size:0.86rem;color:var(--text-muted);margin-top:0;">ยืนยันตัวตนเพื่อบันทึกข้อมูลสินค้า สต็อก และออเดอร์ขึ้น Cloudflare D1</p>
+            ${ui.adminAuth.error ? `<div style="padding:10px 12px;border-radius:8px;background:#fef2f2;color:#b91c1c;font-size:0.84rem;margin-bottom:12px;">${ui.adminAuth.error}</div>` : ""}
+            <form id="admin-login-form">
+              <div class="form-group">
+                <label class="form-label">ADMIN_PIN</label>
+                <input required type="password" name="pin" class="form-control" placeholder="กรอกรหัส ADMIN_PIN" autofocus />
+              </div>
+              <div style="display:flex;gap:10px;justify-content:flex-end;">
+                <button type="button" class="btn btn-outline" data-action="close-admin-login">ยกเลิก</button>
+                <button type="submit" class="btn btn-primary">ยืนยันและเชื่อมต่อ D1</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      ` : ""}
     `;
 
     bindEvents();
@@ -1172,6 +1244,43 @@
   function bindEvents() {
     const root = document.getElementById("admin-root");
     if (!root) return;
+
+    root.querySelectorAll("[data-action='open-admin-login']").forEach((el) => {
+      el.onclick = () => { ui.adminAuth.showLogin = true; ui.adminAuth.error = ""; render(); };
+    });
+    root.querySelectorAll("[data-action='close-admin-login']").forEach((el) => {
+      el.onclick = () => { ui.adminAuth.showLogin = false; ui.adminAuth.error = ""; render(); };
+    });
+    root.querySelectorAll("[data-action='admin-logout']").forEach((el) => {
+      el.onclick = () => {
+        Store.adapter.setAdminToken("");
+        ui.adminAuth.authenticated = false;
+        window.showToast("ออกจากระบบแอดมินแล้ว", "info");
+        render();
+      };
+    });
+    const adminLoginForm = document.getElementById("admin-login-form");
+    if (adminLoginForm) {
+      adminLoginForm.onsubmit = async (e) => {
+        e.preventDefault();
+        const pin = new FormData(adminLoginForm).get("pin");
+        try {
+          await Store.adapter.adminLogin(pin);
+          ui.adminAuth.authenticated = true;
+          ui.adminAuth.configured = true;
+          ui.adminAuth.showLogin = false;
+          ui.adminAuth.error = "";
+          window.showToast("เข้าสู่ระบบแอดมินและเชื่อมต่อ D1 สำเร็จ", "success");
+          if (!Store.adapter.remoteHasData) {
+            Store.commit();
+          }
+          render();
+        } catch (err) {
+          ui.adminAuth.error = err.message;
+          render();
+        }
+      };
+    }
 
     root.querySelectorAll("[data-action='toggle-drawer']").forEach((el) => {
       el.onclick = () => { ui.mobileSidebarOpen = !ui.mobileSidebarOpen; render(); };
@@ -1434,18 +1543,18 @@
 
     const imgInput = document.getElementById("import-images-input");
     if (imgInput) {
-      imgInput.onchange = (e) => {
+      imgInput.onchange = async (e) => {
         const files = Array.from(e.target.files || []);
-        files.forEach((f) => {
+        for (const f of files) {
           const skuKey = f.name.replace(/\.[^.]+$/, "").toUpperCase();
-          const reader = new FileReader();
-          reader.onload = (ev) => {
-            ui.importState.imageMap[skuKey] = ev.target.result;
-            buildValidatedRows();
-            render();
-          };
-          reader.readAsDataURL(f);
-        });
+          try {
+            ui.importState.imageMap[skuKey] = await compressImageToDataUrl(f, 640, 0.72);
+          } catch (err) {
+            window.showToast(err.message, "error");
+          }
+        }
+        buildValidatedRows();
+        render();
       };
     }
 
@@ -1562,7 +1671,26 @@
     }
   }
 
+  Store.adapter.onAuthError = (err) => {
+    ui.adminAuth.offline = false;
+    ui.adminAuth.checked = true;
+    ui.adminAuth.configured = err?.code !== "ADMIN_PIN_NOT_SET";
+    ui.adminAuth.authenticated = false;
+    ui.adminAuth.showLogin = ui.adminAuth.configured;
+    ui.adminAuth.error = err?.error || "กรุณาเข้าสู่ระบบแอดมินก่อนบันทึกข้อมูลขึ้น D1";
+    window.showToast(ui.adminAuth.error, "error");
+    render();
+  };
+
   Store.subscribe(render);
   window.AdminApp = { render, setTab };
-  document.addEventListener("DOMContentLoaded", render);
+  document.addEventListener("DOMContentLoaded", async () => {
+    render();
+    const sess = await Store.adapter.checkAdminSession();
+    ui.adminAuth.checked = true;
+    ui.adminAuth.offline = Boolean(sess.offline);
+    ui.adminAuth.configured = sess.configured !== false;
+    ui.adminAuth.authenticated = Boolean(sess.authenticated);
+    render();
+  });
 })();

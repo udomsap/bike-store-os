@@ -44,6 +44,11 @@ class BikeStoreEngine {
     this.listeners.forEach((fn) => fn(this.state));
   }
 
+  commitLocal() {
+    this.adapter.saveLocal(this.state);
+    this.notify();
+  }
+
   commit() {
     this.adapter.save(this.state);
     this.notify();
@@ -325,7 +330,7 @@ class BikeStoreEngine {
     } else {
       this.state.cart.push({ productId, qty });
     }
-    this.commit();
+    this.commitLocal();
   }
 
   updateCartQty(productId, qty) {
@@ -340,18 +345,18 @@ class BikeStoreEngine {
     const item = this.state.cart.find((c) => c.productId === productId);
     if (item) {
       item.qty = qty;
-      this.commit();
+      this.commitLocal();
     }
   }
 
   removeFromCart(productId) {
     this.state.cart = this.state.cart.filter((c) => c.productId !== productId);
-    this.commit();
+    this.commitLocal();
   }
 
   clearCart() {
     this.state.cart = [];
-    this.commit();
+    this.commitLocal();
   }
 
   calculateCartTotals({ deliveryMethod = "shipping", couponCode = "", redeemPoints = 0 } = {}) {
@@ -516,8 +521,51 @@ class BikeStoreEngine {
 
     this.state.orders.unshift(order);
     this.state.cart = [];
-    this.commit();
+    this.commitLocal();
     return order;
+  }
+
+  async placeOrderAsync(orderInput) {
+    const totals = this.calculateCartTotals({
+      deliveryMethod: orderInput.deliveryMethod,
+      couponCode: orderInput.couponCode,
+      redeemPoints: orderInput.redeemPoints
+    });
+    if (totals.lines.length === 0) throw new Error("ตะกร้าสินค้าว่างเปล่า");
+
+    if (this.adapter.remoteEnabled && this.adapter.remoteConnected && typeof this.adapter.submitOrder === "function") {
+      const customer = this.getCurrentCustomer();
+      const remoteRes = await this.adapter.submitOrder({
+        items: totals.lines.map((l) => ({ productId: l.product.id, qty: l.qty })),
+        customerId: customer ? customer.id : null,
+        customerName: orderInput.customerName,
+        customerPhone: orderInput.customerPhone,
+        customerEmail: orderInput.customerEmail || "",
+        deliveryMethod: orderInput.deliveryMethod,
+        shippingAddress: orderInput.shippingAddress || "",
+        paymentMethod: orderInput.paymentMethod,
+        couponCode: orderInput.couponCode || "",
+        redeemPoints: orderInput.redeemPoints || 0
+      });
+      if (remoteRes && remoteRes.order) {
+        const order = remoteRes.order;
+        for (const item of order.items) {
+          const p = this.getProductById(item.productId);
+          if (p) {
+            p.stock = Math.max(0, p.stock - item.qty);
+            p.soldCount = (p.soldCount || 0) + item.qty;
+          }
+        }
+        if (remoteRes.customer && customer) {
+          Object.assign(customer, remoteRes.customer);
+        }
+        this.state.orders.unshift(order);
+        this.state.cart = [];
+        this.commitLocal();
+        return order;
+      }
+    }
+    return this.placeOrder(orderInput);
   }
 
   updateOrderStatus(orderId, { status, paymentStatus, trackingNumber, restockOnCancel = true }) {
@@ -563,13 +611,13 @@ class BikeStoreEngine {
     const c = this.state.customers.find((x) => x.email.toLowerCase() === String(email).trim().toLowerCase());
     if (!c) throw new Error("ไม่พบบัญชีอีเมลนี้ในระบบ");
     this.state.currentCustomerId = c.id;
-    this.commit();
+    this.commitLocal();
     return c;
   }
 
   logoutCustomer() {
     this.state.currentCustomerId = null;
-    this.commit();
+    this.commitLocal();
   }
 
   registerCustomer({ name, email, phone, address }) {
@@ -592,15 +640,41 @@ class BikeStoreEngine {
     };
     this.state.customers.unshift(newCust);
     this.state.currentCustomerId = newCust.id;
-    this.commit();
+    this.commitLocal();
     return newCust;
+  }
+
+  async registerCustomerAsync({ name, email, phone, address }) {
+    if (this.adapter.remoteEnabled && this.adapter.remoteConnected && typeof this.adapter.syncCustomer === "function") {
+      const res = await this.adapter.syncCustomer("register", { name, email, phone, address });
+      if (res && res.customer) {
+        this.state.customers.unshift(res.customer);
+        this.state.currentCustomerId = res.customer.id;
+        this.commitLocal();
+        return res.customer;
+      }
+    }
+    return this.registerCustomer({ name, email, phone, address });
   }
 
   updateCustomerProfile(customerId, updates) {
     const c = this.state.customers.find((x) => x.id === customerId);
     if (!c) return;
     Object.assign(c, updates);
-    this.commit();
+    this.commitLocal();
+  }
+
+  async updateCustomerProfileAsync(customerId, updates) {
+    if (this.adapter.remoteEnabled && this.adapter.remoteConnected && typeof this.adapter.syncCustomer === "function") {
+      const res = await this.adapter.syncCustomer("update", { id: customerId, ...updates });
+      if (res && res.customer) {
+        const c = this.state.customers.find((x) => x.id === customerId);
+        if (c) Object.assign(c, res.customer);
+        this.commitLocal();
+        return;
+      }
+    }
+    this.updateCustomerProfile(customerId, updates);
   }
 
   adjustCustomerPoints(customerId, pointsDelta, note) {

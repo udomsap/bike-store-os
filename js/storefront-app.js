@@ -917,11 +917,11 @@
           render();
         };
       }
-      checkoutForm.onsubmit = (e) => {
+      checkoutForm.onsubmit = async (e) => {
         e.preventDefault();
         const fd = new FormData(checkoutForm);
         try {
-          const order = Store.placeOrder({
+          const order = await Store.placeOrderAsync({
             customerName: fd.get("customerName"),
             customerPhone: fd.get("customerPhone"),
             customerEmail: fd.get("customerEmail"),
@@ -964,24 +964,26 @@
     }
     const regForm = document.getElementById("register-form");
     if (regForm) {
-      regForm.onsubmit = (e) => {
+      regForm.onsubmit = async (e) => {
         e.preventDefault();
         const fd = new FormData(regForm);
         try {
-          Store.registerCustomer({ name: fd.get("name"), email: fd.get("email"), phone: fd.get("phone"), address: fd.get("address") });
+          await Store.registerCustomerAsync({ name: fd.get("name"), email: fd.get("email"), phone: fd.get("phone"), address: fd.get("address") });
           window.showToast("สมัครสมาชิกสำเร็จ! รับโบนัส 100 คะแนน", "success");
         } catch (err) { window.showToast(err.message, "error"); }
       };
     }
     const profForm = document.getElementById("profile-form");
     if (profForm) {
-      profForm.onsubmit = (e) => {
+      profForm.onsubmit = async (e) => {
         e.preventDefault();
         const fd = new FormData(profForm);
         const c = Store.getCurrentCustomer();
         if (c) {
-          Store.updateCustomerProfile(c.id, { name: fd.get("name"), phone: fd.get("phone"), address: fd.get("address") });
-          window.showToast("บันทึกข้อมูลส่วนตัวแล้ว", "success");
+          try {
+            await Store.updateCustomerProfileAsync(c.id, { name: fd.get("name"), phone: fd.get("phone"), address: fd.get("address") });
+            window.showToast("บันทึกข้อมูลส่วนตัวแล้ว", "success");
+          } catch (err) { window.showToast(err.message, "error"); }
         }
       };
     }

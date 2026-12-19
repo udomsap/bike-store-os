@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS products (
   is_new INTEGER NOT NULL DEFAULT 0,
   sold_count INTEGER NOT NULL DEFAULT 0,
   image_url TEXT DEFAULT '',
+  image_tone TEXT DEFAULT '#1e293b',
   description TEXT DEFAULT '',
   specs_json TEXT DEFAULT '{}',
   seo_json TEXT DEFAULT '{}',
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS products (
 
 CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku);
 CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
+CREATE INDEX IF NOT EXISTS idx_products_active_created ON products(active, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS stock_movements (
   id TEXT PRIMARY KEY,
@@ -45,6 +47,8 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   note TEXT DEFAULT '',
   created_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_stock_movements_created ON stock_movements(created_at DESC);
 
 CREATE TABLE IF NOT EXISTS orders (
   id TEXT PRIMARY KEY,
@@ -69,6 +73,9 @@ CREATE TABLE IF NOT EXISTS orders (
   created_at TEXT NOT NULL
 );
 
+CREATE INDEX IF NOT EXISTS idx_orders_created ON orders(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_orders_customer ON orders(customer_id, created_at DESC);
+
 CREATE TABLE IF NOT EXISTS customers (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -81,3 +88,5 @@ CREATE TABLE IF NOT EXISTS customers (
   point_history_json TEXT DEFAULT '[]',
   joined_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_customers_email ON customers(email);
